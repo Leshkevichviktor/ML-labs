@@ -1,134 +1,129 @@
+import numpy as np
 import pandas as pd
-from pandas.api.types import is_numeric_dtype, is_bool_dtype
-from sklearn.preprocessing import MinMaxScaler
-
-#1
-train = pd.read_csv("train.csv")
-test = pd.read_csv("test.csv")
-sample_submission = pd.read_csv("sample_submission.csv")
-
-#2
-print("TRAIN HEAD:")
-print(train.head())
-print("\nTEST HEAD:")
-print(test.head())
-print("\nINFO TRAIN:")
-train.info()
-print("\nINFO TEST:")
-test.info()
-
-# 3.
-print("\nПропуски в train до обработки:")
-print(train.isnull().sum())
-print("\nПропуски в test до обработки:")
-print(test.isnull().sum())
-
-train = train.drop(columns=["Name"], errors="ignore")
-test = test.drop(columns=["Name"], errors="ignore")
-
-def split_cabin(df):
-    df[["CabinDeck", "CabinNum", "CabinSide"]] = df["Cabin"].str.split(
-        "/", expand=True
-    )
-    df["CabinNum"] = pd.to_numeric(df["CabinNum"], errors="coerce")
-    return df.drop(columns=["Cabin"])
-
-train = split_cabin(train)
-test = split_cabin(test)
-
-# 4. Заполнение пропусков
-#    категориальные — модой, числовые — медианой
-for col in train.columns:
-    if col in ["PassengerId", "Transported"]:
-        continue
-
-    if train[col].isnull().any() or test[col].isnull().any():
-        if is_numeric_dtype(train[col]) and not is_bool_dtype(train[col]):
-            fill_value = train[col].median()
-        else:
-            fill_value = train[col].mode()[0]
-
-        train[col] = train[col].fillna(fill_value)
-        test[col] = test[col].fillna(fill_value)
-
-print("\nПропуски в train после заполнения:")
-print(train.isnull().sum())
-print("\nПропуски в test после заполнения:")
-print(test.isnull().sum())
-print("\nВсего пропусков после заполнения:")
-print("train:", train.isnull().sum().sum())
-print("test:", test.isnull().sum().sum())
-
-# 5. Нормализация числовых данных
-#    MinMaxScaler: приводит значения к диапазону [0, 1]
-numeric_cols = [
-    "Age",
-    "RoomService",
-    "FoodCourt",
-    "ShoppingMall",
-    "Spa",
-    "VRDeck",
-    "CabinNum",
-]
-numeric_cols = [c for c in numeric_cols if c in train.columns]
-
-scaler = MinMaxScaler()
-
-train[numeric_cols] = scaler.fit_transform(train[numeric_cols])
-test[numeric_cols] = scaler.transform(test[numeric_cols])
-
-print("\nПосле нормализации train:")
-print(train[numeric_cols].head())
-
-# 6. Преобразование категориальных данных
-#    One-hot encoding + drop_first=True
-#    Одинаковый набор колонок для train и test
-categorical_cols = [
-    "HomePlanet",
-    "Destination",
-    "CabinDeck",
-    "CabinSide",
-    "CryoSleep",
-    "VIP",
-]
-categorical_cols = [c for c in categorical_cols if c in train.columns]
-
-y = train["Transported"].astype(int)
-X_train = train.drop(columns=["Transported"])
-X_test = test.copy()
-
-X_train = pd.get_dummies(
-    X_train,
-    columns=categorical_cols,
-    drop_first=True,
-    dtype=int
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import PolynomialFeatures
+from sklearn.linear_model import (
+    LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression
+)
+from sklearn.metrics import (
+    mean_squared_error, mean_absolute_error,
+    accuracy_score, precision_score, recall_score,
+    f1_score, roc_auc_score, confusion_matrix
 )
 
-X_test = pd.get_dummies(
-    X_test,
-    columns=categorical_cols,
-    drop_first=True,
-    dtype=int
+# 1. Загрузка датасета из первой лабы
+df = pd.read_csv("../lab1/processed_train.csv")
+df = df.drop(columns=["PassengerId"], errors="ignore")
+
+print("Форма датасета:", df.shape)
+print("Колонки:", df.columns.tolist())
+
+assert all(pd.api.types.is_numeric_dtype(df[c]) for c in df.columns), \
+    "В processed_train.csv остались нечисловые колонки"
+
+# 2. регрессия: предсказываем Age (нормализованный)
+print("\n" + "=" * 60)
+print("ЗАДАЧА РЕГРЕССИИ: предсказание Age")
+print("=" * 60)
+
+X_reg = df.drop(columns=["Age", "Transported"])
+y_reg = df["Age"]
+
+X_train_r, X_temp_r, y_train_r, y_temp_r = train_test_split(
+    X_reg, y_reg, test_size=0.4, random_state=42
+)
+X_val_r, X_test_r, y_val_r, y_test_r = train_test_split(
+    X_temp_r, y_temp_r, test_size=0.5, random_state=42
 )
 
-# Выравниваем колонки test по train
-X_test = X_test.reindex(columns=X_train.columns, fill_value=0)
+print(f"Train: {X_train_r.shape}, Val: {X_val_r.shape}, Test: {X_test_r.shape}")
 
-print("\nРазмер X_train:", X_train.shape)
-print("Размер X_test:", X_test.shape)
+def regression_metrics(y_true, y_pred, name=""):
+    mse = mean_squared_error(y_true, y_pred)
+    rmse = np.sqrt(mse)
+    mae = mean_absolute_error(y_true, y_pred)
+    print(f"{name}: MSE={mse:.4f}, RMSE={rmse:.4f}, MAE={mae:.4f}")
 
-# Сохранение обработанных данных
-X_train.to_csv("processed_train.csv", index=False)
-X_test.to_csv("processed_test.csv", index=False)
+linear_model = LinearRegression()
+linear_model.fit(X_train_r, y_train_r)
 
-# Заготовка submission в формате sample_submission
-submission = pd.DataFrame({
-    "PassengerId": test["PassengerId"],
-    "Transported": False
-})
-submission.to_csv("submission.csv", index=False)
+print("\nЛинейная регрессия:")
+regression_metrics(y_train_r, linear_model.predict(X_train_r), "Train")
+regression_metrics(y_val_r, linear_model.predict(X_val_r), "Val  ")
+regression_metrics(y_test_r, linear_model.predict(X_test_r), "Test ")
 
-print("\nФайлы сохранены:")
-print("processed_train.csv")
-print("processed_test.csv")
-print("submission.csv")
+# 3. ПОЛИНОМИАЛЬНАЯ РЕГРЕССИЯ (2 признака)
+print("\n" + "=" * 60)
+print("ПОЛИНОМИАЛЬНАЯ РЕГРЕССИЯ (2 признака)")
+print("=" * 60)
+
+poly_cols = ["RoomService", "VRDeck"]
+X_poly = df[poly_cols]
+y_poly = df["Age"]
+
+Xp_train, Xp_temp, yp_train, yp_temp = train_test_split(
+    X_poly, y_poly, test_size=0.4, random_state=42
+)
+Xp_val, Xp_test, yp_val, yp_test = train_test_split(
+    Xp_temp, yp_temp, test_size=0.5, random_state=42
+)
+
+for degree in [1, 2, 5, 9]:
+    poly = PolynomialFeatures(degree=degree, include_bias=False)
+    Xtr_p = poly.fit_transform(Xp_train)
+    Xte_p = poly.transform(Xp_test)
+
+    model = LinearRegression()
+    model.fit(Xtr_p, yp_train)
+
+    mse_tr = mean_squared_error(yp_train, model.predict(Xtr_p))
+    mse_te = mean_squared_error(yp_test, model.predict(Xte_p))
+    print(f"degree={degree}: Train MSE={mse_tr:.4f}, Test MSE={mse_te:.4f}")
+
+# 4. РЕГУЛЯРИЗАЦИЯ
+print("\n" + "=" * 60)
+print("РЕГУЛЯРИЗАЦИЯ ЛИНЕЙНОЙ РЕГРЕССИИ")
+print("=" * 60)
+
+models = {
+    "Ridge (L2)": Ridge(alpha=1.0),
+    "Lasso (L1)": Lasso(alpha=0.1, max_iter=5000),
+    "ElasticNet": ElasticNet(alpha=0.1, l1_ratio=0.5, max_iter=5000),
+}
+
+for name, model in models.items():
+    model.fit(X_train_r, y_train_r)
+    pred = model.predict(X_test_r)
+    regression_metrics(y_test_r, pred, name)
+
+# 5. КЛАССИФИКАЦИЯ: Transported
+print("\n" + "=" * 60)
+print("ЗАДАЧА КЛАССИФИКАЦИИ: предсказание Transported")
+print("=" * 60)
+
+X_cls = df.drop(columns=["Transported", "Age"], errors="ignore")
+y_cls = df["Transported"].astype(int)
+
+X_train_c, X_temp_c, y_train_c, y_temp_c = train_test_split(
+    X_cls, y_cls, test_size=0.4, random_state=42, stratify=y_cls
+)
+X_val_c, X_test_c, y_val_c, y_test_c = train_test_split(
+    X_temp_c, y_temp_c, test_size=0.5, random_state=42, stratify=y_temp_c
+)
+
+print(f"Train: {X_train_c.shape}, Val: {X_val_c.shape}, Test: {X_test_c.shape}")
+
+log_model = LogisticRegression(max_iter=2000)
+log_model.fit(X_train_c, y_train_c)
+
+y_pred_c = log_model.predict(X_test_c)
+y_prob_c = log_model.predict_proba(X_test_c)[:, 1]
+
+print("\nЛогистическая регрессия на тесте:")
+print("Accuracy :", round(accuracy_score(y_test_c, y_pred_c), 4))
+print("Precision:", round(precision_score(y_test_c, y_pred_c), 4))
+print("Recall   :", round(recall_score(y_test_c, y_pred_c), 4))
+print("F1-score :", round(f1_score(y_test_c, y_pred_c), 4))
+print("ROC-AUC  :", round(roc_auc_score(y_test_c, y_prob_c), 4))
+print("\nConfusion matrix:")
+print(confusion_matrix(y_test_c, y_pred_c))
